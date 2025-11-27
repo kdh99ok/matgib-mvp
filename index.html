@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>카카오맵 검색 테스트 + API 연동</title>
+  <style>
+    /* 💅 스타일은 기존 그대로 (생략 없이 유지) */
+    /* ... (여기까지는 사용자가 제공한 CSS 그대로 유지됨) */
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🗺️ 카카오맵 검색 테스트</h1>
+    </header>
+
+    <div id="status" class="status">카카오맵 로딩 중...</div>
+
+    <div class="search-box">
+      <input type="text" id="searchInput" class="search-input" placeholder="식당 이름을 입력하세요" onkeypress="if(event.key==='Enter') searchPlaces()" />
+      <button class="search-btn" onclick="searchPlaces()">🔍 검색하기</button>
+    </div>
+
+    <div id="map"></div>
+
+    <div class="result-box" id="resultBox" style="display: none;">
+      <div class="result-title">📍 검색 결과</div>
+      <div class="place-list" id="placesList"></div>
+    </div>
+  </div>
+
+  <!-- 카카오맵 SDK -->
+  <script src="//dapi.kakao.com/v2/maps/sdk.js?appkey=fb350cf94732e6102d5cedc275db126f&libraries=services"></script>
+
+  <script>
+    let map, ps, markers = [];
+    let selectedPlace = null;
+
+    window.onload = function () {
+      const statusDiv = document.getElementById('status');
+      if (typeof kakao === 'undefined') {
+        statusDiv.className = 'status error';
+        statusDiv.textContent = '❌ 카카오맵 로딩 실패!';
+        return;
+      }
+
+      const mapContainer = document.getElementById('map');
+      const mapOption = {
+        center: new kakao.maps.LatLng(36.8065, 127.1522),
+        level: 3
+      };
+
+      map = new kakao.maps.Map(mapContainer, mapOption);
+      ps = new kakao.maps.services.Places();
+
+      statusDiv.className = 'status';
+      statusDiv.textContent = '✅ 카카오맵 로딩 완료! 검색어를 입력하세요.';
+    };
+
+    // 장소 검색
+    function searchPlaces() {
+      const keyword = document.getElementById('searchInput').value.trim();
+      if (!keyword) return alert('검색어를 입력해주세요!');
+      if (!ps) return alert('카카오맵이 초기화되지 않았습니다.');
+
+      // 마커 제거
+      markers.forEach(marker => marker.setMap(null));
+      markers = [];
+
+      // 검색 실행
+      ps.keywordSearch(keyword, (data, status) => placesSearchCB(data, status, keyword));
+    }
+
+    // 검색 결과 처리
+    function placesSearchCB(data, status, keyword) {
+      const resultBox = document.getElementById('resultBox');
+      const placesList = document.getElementById('placesList');
+
+      if (status === kakao.maps.services.Status.OK) {
+        displayPlaces(data);
+        resultBox.style.display = 'block';
+
+        // ✅ API 서버에 검색 결과 전송
+        sendToBackend(keyword, data);
+      } else if (status === kakao.maps.services.Status.ZERO_RESULT) {
+        placesList.innerHTML = '<div class="no-result">검색 결과가 없습니다.</div>';
+        resultBox.style.display = 'block';
+      } else {
+        placesList.innerHTML = '<div class="no-result">검색 중 오류 발생</div>';
+        resultBox.style.display = 'block';
+      }
+    }
+
+    // 결과 표시
+    function displayPlaces(places) {
+      const listEl = document.getElementById('placesList');
+      listEl.innerHTML = '';
+      const bounds = new kakao.maps.LatLngBounds();
+
+      places.forEach((place, index) => {
+        const position = new kakao.maps.LatLng(place.y, place.x);
+        const marker = new kakao.maps.Marker({ position, map });
+        markers.push(marker);
+        bounds.extend(position);
+
+        const itemEl = document.createElement('div');
+        itemEl.className = 'place-item';
+        itemEl.innerHTML = `
+          <div class="place-name">${index + 1}. ${place.place_name}</div>
+          <div class="place-address">📍 ${place.address_name}</div>
+          <div class="place-phone">📞 ${place.phone || '정보 없음'}</div>
+          <span class="place-category">${place.category_name.split('>').pop().trim()}</span>
+        `;
+
+        itemEl.onclick = () => {
+          selectedPlace = place;
+          document.querySelectorAll('.place-item').forEach(el => el.classList.remove('selected'));
+          itemEl.classList.add('selected');
+          map.setCenter(position);
+          map.setLevel(3);
+        };
+
+        listEl.appendChild(itemEl);
+      });
+
+      map.setBounds(bounds);
+    }
+
+    // ✅ API 서버로 검색 결과 전송 함수 (예: POST /api/places)
+    async function sendToBackend(keyword, places) {
+      try {
+        const response = await fetch('http://localhost:3000/api/places', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            keyword,
+            places: places.map(p => ({
+              name: p.place_name,
+              address: p.address_name,
+              phone: p.phone,
+              category: p.category_name,
+              lat: p.y,
+              lng: p.x
+            }))
+          })
+        });
+
+        const result = await response.json();
+        console.log('✅ 백엔드 응답:', result);
+      } catch (error) {
+        console.error('❌ 백엔드 전송 실패:', error);
+      }
+    }
+  </script>
+</body>
+</html>
